@@ -1,20 +1,16 @@
 import os
-import pandas as pd
-import xgboost
-import numpy as np
-from sklearn.preprocessing import LabelEncoder
-from sklearn.model_selection import train_test_split
-from xgboost import XGBRegressor, DMatrix
-from sklearn.metrics import mean_squared_error
-import matplotlib.pyplot as plt
-from pandas import factorize
-from tqdm import tqdm
+import sys
 from multiprocessing import Pool
-import joblib
-import visplotly as vis
-import vismplfinance as visfin
-import visbokeh
-#import shap
+
+import numpy as np
+import pandas as pd
+
+if __package__:
+    from .marketforecast import cli
+    from .marketforecast.indicators import add_momentum_indicators
+else:
+    from marketforecast import cli
+    from marketforecast.indicators import add_momentum_indicators
 
 n = 2000
 lr = 0.1
@@ -22,13 +18,13 @@ md = 5
 
 DATEOFFSET = 1
 
-plt.style.use('bmh')
-
 # Directory where your CSV files are located
 data_directory = 'prototype/data'
 stock = 'META'
 # Load all historical stock data for all tickers
 def load_all_data_parallel(directory):
+    from tqdm import tqdm
+
     files = [f for f in os.listdir(directory) if f.endswith(f'{stock}.csv')]
     
     with Pool() as pool:
@@ -61,9 +57,7 @@ def load_file(file_path):
     # print(df)
     return df
 
-# Calculate technical indicators
 def calculate_technical_indicators(df):
-    # Calculate Simple Moving Averages (SMA) for different time periods
     df['pct1D'] = df['close'].pct_change(periods=1)
     df['pct7D'] = df['close'].pct_change(periods=7)
     df['pct30D'] = df['close'].pct_change(periods=30)
@@ -71,23 +65,7 @@ def calculate_technical_indicators(df):
     df['pct365D'] = df['close'].pct_change(periods=395)
     df['SMA_50'] = df['close'].rolling(window=50).mean()
     df['SMA_200'] = df['close'].rolling(window=200).mean()
-    
-    # Calculate Relative Strength Index (RSI)
-    delta = df['close'].diff()
-    gain = delta.where(delta > 0, 0)
-    loss = -delta.where(delta < 0, 0)
-    avg_gain = gain.rolling(window=14).mean()
-    avg_loss = loss.rolling(window=14).mean()
-    rs = avg_gain / avg_loss
-    df['RSI'] = 100 - (100 / (1 + rs))
-    
-    # Calculate Moving Average Convergence Divergence (MACD)
-    df['EMA_12'] = df['close'].ewm(span=12, adjust=False).mean()
-    df['EMA_26'] = df['close'].ewm(span=26, adjust=False).mean()
-    df['MACD'] = df['EMA_12'] - df['EMA_26']
-    df['Signal_Line'] = df['MACD'].ewm(span=9, adjust=False).mean()
-    
-    return df
+    return add_momentum_indicators(df)
 
 # Prepare data for training
 def prepare_data(df):
@@ -109,17 +87,26 @@ def prepare_data(df):
 
 # Split data into training and testing sets
 def split_data(X, y, test_size=0.2):
+    from sklearn.model_selection import train_test_split
+
     X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=test_size, random_state=42)
     return X_train, X_test, y_train, y_test
 
 # Train the model
 def train_model(X_train, y_train):
+    from xgboost import XGBRegressor
+
     model = XGBRegressor(n_estimators=n, learning_rate=lr, max_depth=md)  # Adjust hyperparameters
     model.fit(X_train, y_train)
     return model
 
 # Evaluate the model
 def evaluate_model(model, X_test, y_test):
+    from sklearn.metrics import mean_squared_error
+    import visplotly as vis
+    import vismplfinance as visfin
+    import visbokeh
+
     y_pred = model.predict(X_test)
     mse = mean_squared_error(y_test, y_pred)
     print(y_test)
@@ -234,6 +221,11 @@ def splitdata(X, y):
 
 # Main function
 def main():
+    import joblib
+    import matplotlib.pyplot as plt
+    from sklearn.preprocessing import LabelEncoder
+
+    plt.style.use('bmh')
     print("Loading historical stock data...")
     df = load_all_data_parallel(data_directory)
 
@@ -316,4 +308,7 @@ def main():
     # plt.show()
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:]:
+        cli.run()
+    else:
+        main()
